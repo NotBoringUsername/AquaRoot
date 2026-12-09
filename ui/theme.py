@@ -14,7 +14,7 @@ CSS = """<style>
 }
 html,body,.stApp { font-family:var(--ui); color:var(--ink); background:var(--bg); }
 /* Streamlit test hooks cover app width, navigation and native fields. */
-[data-testid="stMainBlockContainer"] { max-width:1200px; padding-top:2rem; padding-bottom:2rem; }
+[data-testid="stMainBlockContainer"] { max-width:1200px; padding-top:4.5rem; padding-bottom:2rem; }
 [data-testid="stSidebar"] { background:var(--card); width:210px; min-width:210px; }
 [data-testid="stSidebar"] label { border-radius:999px; padding:8px 12px; }
 [data-testid="stSidebar"] label:has(input:checked) { background:var(--ink); color:var(--card); }
@@ -34,9 +34,11 @@ button[kind="primary"] { background:var(--ink); color:var(--card); border:0; }
  box-shadow:0 1px 2px rgba(8,61,72,.06),0 8px 24px rgba(8,61,72,.05);
 }
 .result-tiles { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
-.tile { border-radius:20px; padding:16px; min-height:142px; min-width:0; background:var(--card); }
+.tile { border-radius:20px; padding:16px; min-height:142px; min-width:0; background:var(--card); container-type:inline-size; }
 .tile-label { color:var(--muted); font-size:12px; margin-bottom:28px; }
-.tile-value { font:700 clamp(20px,2.1vw,30px)/1.2 var(--mono); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+.tile-value { font:700 22px/1.2 var(--mono); overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+/* Fit ordinary numeric results to the tile while letting unusually long values wrap. */
+.tile-value { font-size:clamp(14px,calc(158cqi / var(--value-length)),30px); }
 .tile-status { background:var(--tile-aqua); }
 .tile-root { background:var(--lime); }
 .tile-updates { background:var(--tile-mint); }
@@ -62,13 +64,13 @@ button[kind="primary"] { background:var(--ink); color:var(--card); border:0; }
 .st-key-workspace [data-testid="stColumn"] { min-width:0; }
 .st-key-iterations { overflow:hidden; }
 @media(max-width:900px) {
- .st-key-workspace > [data-testid="stHorizontalBlock"] { flex-direction:column; }
- .st-key-workspace > [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] { width:100% !important; flex:1 1 100% !important; }
+ .st-key-workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-inputs) { flex-direction:column; }
+ .st-key-workspace [data-testid="stHorizontalBlock"]:has(> [data-testid="stColumn"] .st-key-inputs) > [data-testid="stColumn"] { width:100% !important; flex:1 1 100% !important; }
 }
 @media(max-width:700px) {
- [data-testid="stMainBlockContainer"] { padding:24px 16px; }
+ [data-testid="stMainBlockContainer"] { padding:4.5rem 16px 24px; }
  .result-tiles { grid-template-columns:repeat(2,minmax(0,1fr)); }
- .tile-value { font-size:26px; } .tile { min-height:126px; }
+ .tile { min-height:126px; }
  .st-key-inputs,.st-key-graph,.st-key-iterations,.st-key-conclusion { padding:16px; }
  .stats { gap:8px; } .stat { padding:0 8px; } .stat-value { font-size:13px; }
  .st-key-wide-table { display:none; }
@@ -101,4 +103,4 @@ def tile(label: str, value: str, kind: str) -> str:
         raise ValueError('Tiles accept only formatted numbers and fixed status words')
     return (f'<div class="tile tile-{html.escape(kind)}">'
             f'<div class="tile-label">{html.escape(label)}</div>'
-            f'<div class="tile-value">{html.escape(value)}</div></div>')
+            f'<div class="tile-value" style="--value-length:{len(value)}">{html.escape(value)}</div></div>')

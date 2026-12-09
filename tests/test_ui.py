@@ -1,6 +1,12 @@
-import pytest
+import csv
+import io
 from pathlib import Path
+
+import pytest
+import streamlit as st
 from streamlit.testing.v1 import AppTest
+
+from ui.tables import COLUMNS
 
 APP = str(Path(__file__).resolve().parents[1] / 'app.py')
 
@@ -22,6 +28,8 @@ def test_u1_finished_pages_load(page):
 
 def test_u1_default_solve_and_stale_state():
     app = open_solver()
+    assert app.text_input(key='general_tol').proto.default == '0.0001'
+    assert app.number_input(key='general_max_iter').proto.default == 100
     app.button(key='solve').click().run()
     assert not app.exception
     result = app.session_state['general_result']
@@ -85,6 +93,9 @@ def open_model(page):
 ])
 def test_u1_model_default_solve_and_stale(page, key, root, unit):
     app = open_model(page)
+    assert app.text_input(key=key + '_x0').proto.default == '5'
+    assert app.text_input(key=key + '_tol').proto.default == '0.0001'
+    assert app.number_input(key=key + '_max_iter').proto.default == 100
     assert any('Educational model:' in text.value for text in app.markdown)
     app.button(key=key + '_solve').click().run()
     assert not app.exception
@@ -144,3 +155,32 @@ def test_model_field_errors_and_default_preset():
     assert app.number_input(key='tank_k').value == .2
     assert app.text_input(key='tank_tol').value == '0.0001'
     assert any('Inputs changed' in message.value for message in app.warning)
+
+
+@pytest.mark.parametrize('page,key', [
+    ('General Solver', 'general'), ('Pollutant Decay', 'tank'),
+    ('Wastewater', 'wastewater'), ('River Pollution', 'river'),
+])
+def test_iteration_download_keeps_raw_values(page, key, monkeypatch):
+    downloads = []
+    download_button = st.download_button
+
+    def record_download(label, data, **kwargs):
+        downloads.append(data)
+        return download_button(label, data, **kwargs)
+
+    monkeypatch.setattr(st, 'download_button', record_download)
+    app = open_model(page)
+    assert not downloads
+    solve_key = 'solve' if key == 'general' else key + '_solve'
+    app.button(key=solve_key).click().run()
+    assert not app.exception
+
+    [data] = downloads
+    reader = csv.DictReader(io.StringIO(data))
+    assert reader.fieldnames == COLUMNS
+    result = app.session_state[key + '_result']
+    for row, exported in zip(result.rows, reader, strict=True):
+        assert int(exported['n']) == row.n
+        assert float(exported['x_{n+1}']) == row.x_next
+        assert float(exported['|f(x_{n+1})|']) == row.residual_next

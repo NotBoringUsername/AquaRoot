@@ -8,7 +8,7 @@ from core.formatting import conclusion_for_general, conclusion_for_model, fmt
 from core.models import ASSUMPTIONS, ModelInputError, ModelProblem, build_tank, build_river, build_wastewater
 from core.solver import CONVERGED_STATUSES, DEFAULT_STOP_RULE, MAX_ITER_CAP, DomainFailure, SolveConfig, SolveResult, solve_newton, validate_config
 from ui.charts import PLOT_CONFIG, concentration_figure, convergence_figure, function_figure
-from ui.tables import display_dataframe
+from ui.tables import display_dataframe, rows_to_dataframe
 from ui.theme import STATUS_LABELS, tile
 
 PRESETS = {'x^2 - 4': '3', 'cos(x) - x': '0.5', 'e^x - 2': '1',
@@ -83,9 +83,9 @@ def home_page() -> None:
     st.button('How to use AquaRoot', on_click=_navigate, args=('How to use',))
 
 
-def _number_field(label: str, key: str, errors: list[str], positive: bool = False,
+def _number_field(label: str, key: str, errors: list[str], default: str, positive: bool = False,
                   on_change=None, prefix: str = 'general') -> float | None:
-    text = st.text_input(label, key=prefix + '_' + key, on_change=on_change)
+    text = st.text_input(label, value=default, key=prefix + '_' + key, on_change=on_change)
     try:
         value = float(text)
         if not math.isfinite(value) or (positive and value <= 0):
@@ -103,26 +103,30 @@ def _inputs() -> tuple[ParsedFunction | None, SolveConfig | None, list[str], boo
     st.subheader('Inputs')
     mode = st.radio('Input mode', ['Expression', 'Coefficients'], horizontal=True, key='general_mode')
     if mode == 'Expression':
-        source = st.text_input('f(x)', key='general_expression', help='Use x, pi, e and functions such as sin(x), exp(x) or ln(x).')
+        source = st.text_input('f(x)', value=DEFAULTS['expression'], key='general_expression',
+                               help='Use x, pi, e and functions such as sin(x), exp(x) or ln(x).')
     else:
         source = ''
-        text = st.text_input('Coefficients', key='general_coefficients', help='Highest power first: 1, 0, -4 means x² − 4.')
+        text = st.text_input('Coefficients', value=DEFAULTS['coefficients'], key='general_coefficients',
+                            help='Highest power first: 1, 0, -4 means x² − 4.')
         try:
             source = coefficients_to_expression(parse_coefficient_text(text))
         except ExpressionError as error:
             errors.append(str(error))
             st.error(str(error))
-    x0 = _number_field('Initial guess', 'x0', errors, on_change=_guess_window)
-    tol = _number_field('Tolerance', 'tol', errors, positive=True)
+    x0 = _number_field('Initial guess', 'x0', errors, DEFAULTS['x0'], on_change=_guess_window)
+    tol = _number_field('Tolerance', 'tol', errors, DEFAULTS['tol'], positive=True)
     st.caption('Plot window')
     bounds = st.columns(2)
-    a = bounds[0].number_input('From', key='general_a', format='%g')
-    b = bounds[1].number_input('To', key='general_b', format='%g')
+    a = bounds[0].number_input('From', value=DEFAULTS['a'], key='general_a', format='%g')
+    b = bounds[1].number_input('To', value=DEFAULTS['b'], key='general_b', format='%g')
     if a >= b or not (math.isfinite(a) and math.isfinite(b)):
         errors.append('Plot window: From must be finite and smaller than To.')
         st.error(errors[-1])
-    rule = st.selectbox('Stopping rule', list(RULE_NAMES), format_func=RULE_NAMES.get, key='general_stop_rule')
-    limit = st.number_input('Max iterations', min_value=1, max_value=MAX_ITER_CAP, step=1, key='general_max_iter')
+    rule = st.selectbox('Stopping rule', list(RULE_NAMES), index=list(RULE_NAMES).index(DEFAULT_STOP_RULE),
+                        format_func=RULE_NAMES.get, key='general_stop_rule')
+    limit = st.number_input('Max iterations', min_value=1, max_value=MAX_ITER_CAP, value=DEFAULTS['max_iter'],
+                            step=1, key='general_max_iter')
     with st.expander('Advanced options'):
         derivative = st.text_input('Derivative override (optional)', key='general_derivative')
         restrict = st.checkbox('Restrict root to plot window', key='general_restrict')
@@ -188,6 +192,17 @@ def _table(result: SolveResult) -> None:
         st.caption('No completed updates to display.')
 
 
+def _iteration_history(result: SolveResult, page: str) -> None:
+    with st.container(key='wide-table'):
+        with st.container(border=True, key='iterations'):
+            st.subheader('Iteration history')
+            _table(result)
+    if result.rows:
+        st.download_button('Download iteration CSV', rows_to_dataframe(result).to_csv(index=False),
+                           file_name=f'aquaroot-{page}-iterations.csv', mime='text/csv',
+                           on_click='ignore')
+
+
 def _results(current_parsed: ParsedFunction | None, current_config: SolveConfig | None,
              snapshot: dict) -> None:
     result = st.session_state.get('general_result')
@@ -220,10 +235,7 @@ def _results(current_parsed: ParsedFunction | None, current_config: SolveConfig 
             if parsed and preview.config:
                 st.caption(f'Fig. 1  f(x) = {parsed.source}, x₀ = {fmt(preview.config.x0)}')
         if result is not None:
-            with st.container(key='wide-table'):
-                with st.container(border=True, key='iterations'):
-                    st.subheader('Iteration history')
-                    _table(result)
+            _iteration_history(result, 'general')
             with st.container(border=True, key='conclusion'):
                 st.subheader('What this means')
                 explanation = conclusion_for_general(result, parsed.source if parsed else '')
@@ -238,12 +250,9 @@ def _results(current_parsed: ParsedFunction | None, current_config: SolveConfig 
 
 def general_solver_page() -> None:
     """Render inputs, explicit solving, snapshots and the three result views."""
-    for key, value in DEFAULTS.items():
-        st.session_state.setdefault('general_' + key, value)
-    st.session_state.setdefault('general_preset', 'cos(x) - x')
     st.caption('General Solver')
     st.title('Where does f(x) = 0?')
-    st.pills('Try an example', list(PRESETS), key='general_preset', on_change=_preset,
+    st.pills('Try an example', list(PRESETS), default=DEFAULTS['expression'], key='general_preset', on_change=_preset,
              label_visibility='collapsed', required=True)
     with st.container(key='workspace'):
         inputs, results = st.columns([.3, .7], gap='medium')
@@ -348,7 +357,7 @@ MODEL_PAGES = {
 def _model_defaults(key: str) -> dict:
     schema = MODEL_PAGES[key]
     return {**{field: value[0] for field, value in schema['params'].items()},
-            'x0': '5', 'tol': '0.0001', 'stop_rule': DEFAULT_STOP_RULE, 'max_iter': 100,
+            'x0': '5', 'tol': DEFAULTS['tol'], 'stop_rule': DEFAULT_STOP_RULE, 'max_iter': DEFAULTS['max_iter'],
             'x_max': schema['x_max']}
 
 
@@ -361,13 +370,13 @@ def _model_reset(key: str, clear_result: bool = True) -> None:
         st.session_state[key + '_' + field] = value
 
 
-def _model_inputs(key: str) -> tuple[ModelProblem | None, SolveConfig | None, list[str], bool]:
+def _model_inputs(key: str, defaults: dict) -> tuple[ModelProblem | None, SolveConfig | None, list[str], bool]:
     schema = MODEL_PAGES[key]
     errors = []
     parameters, slots = {}, {}
     st.subheader('Inputs')
     for field, (_, label) in schema['params'].items():
-        parameters[field] = st.number_input(label, key=key + '_' + field, format='%g')
+        parameters[field] = st.number_input(label, value=defaults[field], key=key + '_' + field, format='%g')
         slots[field] = st.empty()
     if key == 'wastewater':
         st.caption('A is the fast stage in the default example; either order of positive rates is allowed.')
@@ -378,14 +387,16 @@ def _model_inputs(key: str) -> tuple[ModelProblem | None, SolveConfig | None, li
         for field, message in error.errors.items():
             slots[field].error(f'{field}: {message}')
             errors.append(f'{field}: {message}')
-    x0 = _number_field(f'Initial guess ({schema["unit"]})', 'x0', errors, prefix=key)
+    x0 = _number_field(f'Initial guess ({schema["unit"]})', 'x0', errors, defaults['x0'], prefix=key)
     if x0 is not None and x0 < 0:
         errors.append('Start value must be 0 or more.')
         st.error(errors[-1])
-    tol = _number_field('Tolerance', 'tol', errors, positive=True, prefix=key)
-    rule = st.selectbox('Stopping rule', list(RULE_NAMES), format_func=RULE_NAMES.get, key=key + '_stop_rule')
-    limit = st.number_input('Max iterations', min_value=1, max_value=MAX_ITER_CAP, step=1, key=key + '_max_iter')
-    x_max = st.number_input(f'Plot up to ({schema["unit"]})', key=key + '_x_max', format='%g')
+    tol = _number_field('Tolerance', 'tol', errors, defaults['tol'], positive=True, prefix=key)
+    rule = st.selectbox('Stopping rule', list(RULE_NAMES), index=list(RULE_NAMES).index(DEFAULT_STOP_RULE),
+                        format_func=RULE_NAMES.get, key=key + '_stop_rule')
+    limit = st.number_input('Max iterations', min_value=1, max_value=MAX_ITER_CAP, value=defaults['max_iter'],
+                            step=1, key=key + '_max_iter')
+    x_max = st.number_input(f'Plot up to ({schema["unit"]})', value=defaults['x_max'], key=key + '_x_max', format='%g')
     if not math.isfinite(x_max) or x_max <= 0:
         errors.append('Plot up to must be a finite number greater than zero.')
         st.error(errors[-1])
@@ -449,10 +460,7 @@ def _model_results(key: str, current_problem: ModelProblem | None,
             if shown_problem and preview.config:
                 st.caption(f'Fig. 1  {shown_problem.formula_text}; x₀ = {fmt(preview.config.x0)} {shown_problem.x_unit}')
         if result is not None:
-            with st.container(key='wide-table'):
-                with st.container(border=True, key='iterations'):
-                    st.subheader('Iteration history')
-                    _table(result)
+            _iteration_history(result, key)
             with st.container(border=True, key='conclusion'):
                 st.subheader('What this means')
                 explanation = (conclusion_for_model(shown_problem, result) if shown_problem
@@ -474,8 +482,6 @@ def _model_page(key: str) -> None:
     """Share model controls, prechecks, solving, snapshots and result presentation."""
     schema = MODEL_PAGES[key]
     defaults = _model_defaults(key)
-    for field, value in defaults.items():
-        st.session_state.setdefault(key + '_' + field, value)
     st.caption(schema['title'])
     st.title(schema['heading'])
     st.button('Default example', key=key + '_defaults', on_click=_model_reset, args=(key, False))
@@ -484,7 +490,7 @@ def _model_page(key: str) -> None:
     with st.container(key='workspace'):
         inputs, results = st.columns([.3, .7], gap='medium')
         with inputs, st.container(border=True, key='inputs'):
-            problem, config, errors, clicked = _model_inputs(key)
+            problem, config, errors, clicked = _model_inputs(key, defaults)
         snapshot = {field: st.session_state[key + '_' + field] for field in defaults}
         if clicked:
             if errors or problem is None or config is None:
